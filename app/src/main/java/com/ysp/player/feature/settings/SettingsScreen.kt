@@ -1,5 +1,7 @@
 package com.ysp.player.feature.settings
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -355,6 +357,40 @@ fun SettingsScreen(
                         Icon(Icons.Rounded.CleaningServices, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Limpar cache temporário")
+                    }
+                }
+            }
+
+            // SAC / Bug Report & Suggestions
+            item {
+                SettingsSectionCard(title = "SAC — Sugestões & Relatar Bug") {
+                    Text(
+                        text = "Encontrou um erro ou quer sugerir uma melhoria? O formulário já abre preenchido com sua versão (v${appUpdate.currentVersion}).",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = YspColors.TextSecondary
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                val ver = Uri.encode(appUpdate.currentVersion)
+                                val url = "https://jonasmikea.github.io/Projetos_DEV_JM/sac.html?app=ysp-android&platform=Android&v=$ver&kind=bug"
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Relatar Bug")
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val ver = Uri.encode(appUpdate.currentVersion)
+                                val url = "https://jonasmikea.github.io/Projetos_DEV_JM/sac.html?app=ysp-android&platform=Android&v=$ver&kind=sugestao"
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("Sugestão")
+                        }
                     }
                 }
             }
