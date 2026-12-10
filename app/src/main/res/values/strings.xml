@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YSP</string>
+    <string name="app_tagline">You Save Play</string>
+    <string name="share_action_label">Baixar ou Reproduzir no YSP</string>
+    <string name="channel_downloads_name">Downloads</string>
+    <string name="channel_downloads_desc">Progresso e status dos downloads de vídeo e áudio</string>
+    <string name="channel_playback_name">Reprodução de Mídia</string>
+    <string name="channel_playback_desc">Controles do player de áudio e vídeo em segundo plano</string>
+</resources>
