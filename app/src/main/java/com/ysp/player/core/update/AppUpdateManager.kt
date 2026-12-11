@@ -178,6 +178,10 @@ class AppUpdateManager @Inject constructor(
     companion object {
         private const val RELEASES_API_URL =
             "https://api.github.com/repos/jonasmikea/Projetos_DEV_JM/releases?per_page=25"
+        private const val SUPABASE_DOWNLOAD_EVENTS_URL =
+            "https://djwjcqxacljopphowbfk.supabase.co/rest/v1/download_events"
+        private const val SUPABASE_PUBLISHABLE_KEY =
+            "sb_publishable_mSvpSyjMSJF6qYm6iEWM1A_oNTC-exP"
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -271,6 +275,7 @@ class AppUpdateManager @Inject constructor(
         if (_state.value.status == AppUpdateStatus.DOWNLOADING) return
 
         downloadJob?.cancel()
+        scope.launch(Dispatchers.IO) { recordAutoUpdateDownload(info) }
         downloadJob = scope.launch {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val safeName = "ysp-update-${info.latestVersion}.apk"
@@ -408,6 +413,30 @@ class AppUpdateManager @Inject constructor(
             activityContext.startActivity(installIntent)
             InstallLaunchResult.LAUNCHED
         }.getOrElse { InstallLaunchResult.FAILED }
+    }
+
+    private fun recordAutoUpdateDownload(info: AndroidUpdateInfo) {
+        runCatching {
+            val payload = buildString {
+                append("{\"project_slug\":\"ysp-android\",")
+                append("\"platform\":\"Android (APK)\",")
+                append("\"app_version\":\"${info.latestVersion.replace("\"", "")}\",")
+                append("\"file_name\":\"${info.fileName.replace("\"", "")}\",")
+                append("\"source\":\"auto-updater-android\"}")
+            }
+            val conn = (URL(SUPABASE_DOWNLOAD_EVENTS_URL).openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 5_000
+                readTimeout = 5_000
+                setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
+                setRequestProperty("Content-Type", "application/json")
+                setRequestProperty("Prefer", "return=minimal")
+            }
+            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            conn.responseCode
+            conn.disconnect()
+        }
     }
 
     private fun openFollowingRedirects(startUrl: String, maxRedirects: Int = 5): HttpURLConnection {
