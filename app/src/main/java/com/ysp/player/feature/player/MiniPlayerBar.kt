@@ -81,23 +81,22 @@ fun MiniPlayerBar(
                         .background(YspColors.Surface3),
                     contentAlignment = Alignment.Center
                 ) {
+                    Icon(
+                        imageVector = if (item.mediaType == MediaType.AUDIO) {
+                            Icons.Rounded.Headphones
+                        } else {
+                            Icons.Rounded.VideoFile
+                        },
+                        contentDescription = null,
+                        tint = YspColors.TextSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
                     if (!item.thumbnailUrl.isNullOrBlank()) {
                         AsyncImage(
                             model = item.thumbnailUrl,
                             contentDescription = item.title,
                             contentScale = ContentScale.Crop,
                             modifier = Modifier.matchParentSize()
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (item.mediaType == MediaType.AUDIO) {
-                                Icons.Rounded.Headphones
-                            } else {
-                                Icons.Rounded.VideoFile
-                            },
-                            contentDescription = null,
-                            tint = YspColors.TextSecondary,
-                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }

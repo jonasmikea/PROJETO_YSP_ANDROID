@@ -587,7 +587,7 @@ private fun AudioPlayerSurface(
             ambientColor = Color(0xFF28131A)
             return@LaunchedEffect
         }
-        runCatching {
+        val loadedColor = runCatching {
             val loader = ImageLoader(context)
             val request = ImageRequest.Builder(context)
                 .data(url)
@@ -600,11 +600,12 @@ private fun AudioPlayerSurface(
                 val swatch = palette.darkVibrantSwatch
                     ?: palette.vibrantSwatch
                     ?: palette.darkMutedSwatch
-                if (swatch != null) {
-                    ambientColor = Color(swatch.rgb).copy(alpha = 0.65f)
-                }
+                swatch?.let { Color(it.rgb).copy(alpha = 0.65f) }
+            } else {
+                null
             }
-        }
+        }.getOrNull()
+        ambientColor = loadedColor ?: Color(0xFF28131A)
     }
 
     Box(
@@ -667,20 +668,19 @@ private fun AudioPlayerSurface(
                 color = YspColors.Surface2,
                 shadowElevation = 14.dp
             ) {
-                if (!item.thumbnailUrl.isNullOrBlank()) {
-                    AsyncImage(
-                        model = item.thumbnailUrl,
-                        contentDescription = item.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    Icon(
+                        imageVector = Icons.Rounded.Headphones,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(72.dp)
                     )
-                } else {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                        Icon(
-                            imageVector = Icons.Rounded.Headphones,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(72.dp)
+                    if (!item.thumbnailUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = item.thumbnailUrl,
+                            contentDescription = item.title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                 }
