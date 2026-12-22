@@ -20,6 +20,7 @@ import com.ysp.player.core.database.MediaEntity
 import com.ysp.player.core.database.PlaylistDao
 import com.ysp.player.core.database.PlaylistItemCrossRef
 import com.ysp.player.core.datastore.PreferencesRepository
+import com.ysp.player.core.engine.SpotifyResolver
 import com.ysp.player.core.engine.YoutubeDLEngine
 import com.ysp.player.core.model.DownloadStatus
 import com.ysp.player.core.model.FormatOption
@@ -84,10 +85,11 @@ class DownloadWorker @AssistedInject constructor(
 
         var lastUpdateMs = 0L
         val progressScope = CoroutineScope(Dispatchers.IO)
+        var effectiveSourceUrl = task.sourceUrl
 
         suspend fun runAttempt(includeThumbnail: Boolean): kotlin.Result<String> {
             val request = youtubeDLEngine.buildDownloadRequest(
-                sourceUrl = task.sourceUrl,
+                sourceUrl = effectiveSourceUrl,
                 option = option,
                 outputDir = workDir,
                 safeBaseFilename = safeName,
@@ -139,6 +141,33 @@ class DownloadWorker @AssistedInject constructor(
                     status = DownloadStatus.RUNNING
                 )
                 youtubeDLEngine.autoUpdateIfOutdated()
+            }
+
+            // Resolve queued Spotify track URLs (e.g., from a Spotify playlist/album) to their studio master on YouTube Music
+            if (SpotifyResolver.isSpotifyUrl(effectiveSourceUrl)) {
+                downloadDao.updateProgress(
+                    id = downloadId,
+                    progress = 0f,
+                    etaSeconds = -1L,
+                    statusLine = "Buscando áudio oficial (Spotify → YT Music)...",
+                    status = DownloadStatus.RUNNING
+                )
+                val resolvedTitle = task.title.takeIf { it.isNotBlank() }
+                val resolvedArtist = task.uploader.takeIf { it.isNotBlank() }
+                effectiveSourceUrl = if (resolvedTitle != null && resolvedArtist != null) {
+                    youtubeDLEngine.resolveSpotifyTrackToYouTubeUrl(
+                        title = resolvedTitle,
+                        artist = resolvedArtist,
+                        durationSec = task.durationSec
+                    ).getOrThrow()
+                } else {
+                    val trackMeta = SpotifyResolver.fetchTrackMetadata(effectiveSourceUrl).getOrThrow()
+                    youtubeDLEngine.resolveSpotifyTrackToYouTubeUrl(
+                        title = trackMeta.title,
+                        artist = trackMeta.artist,
+                        durationSec = trackMeta.durationSec
+                    ).getOrThrow()
+                }
             }
 
             var result = runAttempt(includeThumbnail = prefs.embedThumbnailAndMetadata)

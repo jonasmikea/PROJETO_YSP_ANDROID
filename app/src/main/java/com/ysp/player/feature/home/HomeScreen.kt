@@ -77,6 +77,7 @@ private data class SiteShortcut(
 private val platformShortcuts = listOf(
     SiteShortcut("YouTube", "https://m.youtube.com", Color(0xFFFF0033)),
     SiteShortcut("YT Music", "https://music.youtube.com", Color(0xFFFF3B5C)),
+    SiteShortcut("Spotify", "https://open.spotify.com", Color(0xFF1DB954)),
     SiteShortcut("Instagram", "https://www.instagram.com", Color(0xFFE1306C)),
     SiteShortcut("TikTok", "https://www.tiktok.com", Color(0xFF25F4EE)),
     SiteShortcut("SoundCloud", "https://m.soundcloud.com", Color(0xFFFF6600)),

@@ -115,8 +115,66 @@ class YoutubeDLEngine @Inject constructor(
         }
     }
 
+    suspend fun resolveSpotifyTrackToYouTubeUrl(
+        title: String,
+        artist: String,
+        durationSec: Long
+    ): Result<String> = withContext(Dispatchers.IO) {
+        ensureInitialized().onFailure { return@withContext Result.failure(it) }
+        runCatching {
+            val topicQuery = SpotifyResolver.buildTopicSearchQuery(title, artist)
+            val topicCandidates = searchYouTube(topicQuery, limit = 6).getOrDefault(emptyList())
+            val bestTopic = SpotifyResolver.pickBestYouTubeMatch(topicCandidates, title, artist, durationSec)
+            val bestTopicScore = bestTopic?.let {
+                SpotifyResolver.scoreYouTubeCandidate(
+                    candidateTitle = it.title,
+                    candidateChannel = it.uploader,
+                    candidateDurationSec = it.durationSec,
+                    spotifyTitle = title,
+                    spotifyArtist = artist,
+                    spotifyDurationSec = durationSec
+                )
+            } ?: Int.MIN_VALUE
+
+            if (bestTopic != null && bestTopicScore >= 40) {
+                return@runCatching bestTopic.webpageUrl
+            }
+
+            val audioQuery = SpotifyResolver.buildAudioSearchQuery(title, artist)
+            val audioCandidates = searchYouTube(audioQuery, limit = 6).getOrDefault(emptyList())
+            val combined = (topicCandidates + audioCandidates).distinctBy { it.id }
+            val bestOverall = SpotifyResolver.pickBestYouTubeMatch(combined, title, artist, durationSec)
+                ?: throw IllegalStateException(SpotifyResolver.unavailableTrackMessage(title, artist))
+
+            bestOverall.webpageUrl
+        }
+    }
+
     suspend fun extractMediaInfo(url: String): Result<ExtractedMediaInfo> = withContext(Dispatchers.IO) {
         ensureInitialized().onFailure { return@withContext Result.failure(it) }
+        if (SpotifyResolver.isSpotifyUrl(url)) {
+            return@withContext runCatching {
+                val track = SpotifyResolver.fetchTrackMetadata(url).getOrThrow()
+                val matchedUrl = resolveSpotifyTrackToYouTubeUrl(
+                    title = track.title,
+                    artist = track.artist,
+                    durationSec = track.durationSec
+                ).getOrThrow()
+                val ytInfo = extractMediaInfoInternal(matchedUrl).getOrThrow()
+                ytInfo.copy(
+                    sourceUrl = matchedUrl,
+                    title = track.title,
+                    uploader = track.artist,
+                    durationSec = track.durationSec.takeIf { it > 0L } ?: ytInfo.durationSec,
+                    thumbnailUrl = track.coverUrl ?: ytInfo.thumbnailUrl,
+                    extractor = "Spotify → YouTube Music"
+                )
+            }
+        }
+        extractMediaInfoInternal(url)
+    }
+
+    private suspend fun extractMediaInfoInternal(url: String): Result<ExtractedMediaInfo> = withContext(Dispatchers.IO) {
         runCatching {
             val request = YoutubeDLRequest(url).apply {
                 addOption("--no-playlist")
@@ -178,6 +236,10 @@ class YoutubeDLEngine @Inject constructor(
 
     suspend fun extractPlaylistInfo(url: String): Result<ExtractedPlaylistInfo> =
         withContext(Dispatchers.IO) {
+            if (SpotifyResolver.isSpotifyUrl(url)) {
+                return@withContext SpotifyResolver.fetchCollectionMetadata(url)
+                    .map { SpotifyResolver.toExtractedPlaylistInfo(it) }
+            }
             ensureInitialized().onFailure { return@withContext Result.failure(it) }
             runCatching {
                 val canonicalUrl = UrlDetector.toCanonicalPlaylistUrl(url)

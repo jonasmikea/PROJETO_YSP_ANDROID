@@ -31,7 +31,9 @@ object UrlDetector {
         Regex("""reddit\.com/r/.+/comments/""", RegexOption.IGNORE_CASE),
         Regex("""twitch\.tv/(videos/|.+/clip/)""", RegexOption.IGNORE_CASE),
         Regex("""kwai\.com/""", RegexOption.IGNORE_CASE),
-        Regex("""pinterest\.com/pin/""", RegexOption.IGNORE_CASE)
+        Regex("""pinterest\.com/pin/""", RegexOption.IGNORE_CASE),
+        Regex("""open\.spotify\.com/(?:intl-[a-z-]+/)?(track|album|playlist)/[A-Za-z0-9]+""", RegexOption.IGNORE_CASE),
+        Regex("""(?:spotify\.link|spoti\.fi)/[^\s]+""", RegexOption.IGNORE_CASE)
     )
 
     fun extractFirstUrl(text: String?): String? {
@@ -68,6 +70,14 @@ object UrlDetector {
 
     fun classifyUrl(url: String?): LinkKind {
         if (url.isNullOrBlank()) return LinkKind.SINGLE_MEDIA
+
+        SpotifyResolver.parseSpotifyUrl(url)?.let { sp ->
+            return when (sp.type) {
+                SpotifyEntityType.ALBUM, SpotifyEntityType.PLAYLIST -> LinkKind.PURE_PLAYLIST
+                SpotifyEntityType.TRACK -> LinkKind.SINGLE_MEDIA
+            }
+        }
+
         val listId = extractPlaylistId(url) ?: return LinkKind.SINGLE_MEDIA
 
         // Pure /playlist?list=... page

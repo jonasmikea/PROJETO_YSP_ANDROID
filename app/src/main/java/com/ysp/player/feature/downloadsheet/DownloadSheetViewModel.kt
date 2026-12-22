@@ -3,6 +3,7 @@ package com.ysp.player.feature.downloadsheet
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ysp.player.core.download.DownloadRepository
+import com.ysp.player.core.engine.SpotifyResolver
 import com.ysp.player.core.engine.UrlDetector
 import com.ysp.player.core.engine.YoutubeDLEngine
 import com.ysp.player.core.model.ExtractedMediaInfo
@@ -51,6 +52,18 @@ class DownloadSheetViewModel @Inject constructor(
     fun inspectUrl(url: String) {
         val trimmed = url.trim()
         if (trimmed.isBlank()) return
+        if (SpotifyResolver.isShortSpotifyUrl(trimmed)) {
+            activeJob?.cancel()
+            _state.value = DownloadSheetState.Loading(trimmed, isPlaylist = false)
+            activeJob = viewModelScope.launch {
+                val resolved = SpotifyResolver.resolveCanonicalUrl(trimmed)
+                when (UrlDetector.classifyUrl(resolved)) {
+                    LinkKind.PURE_PLAYLIST -> inspectPlaylist(resolved)
+                    else -> inspectSingleMedia(resolved)
+                }
+            }
+            return
+        }
         when (UrlDetector.classifyUrl(trimmed)) {
             LinkKind.PURE_PLAYLIST -> inspectPlaylist(trimmed)
             LinkKind.VIDEO_IN_PLAYLIST -> {
