@@ -27,6 +27,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.security.MessageDigest
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -56,6 +57,7 @@ data class AndroidUpdateInfo(
     val downloadUrl: String,
     val fileName: String,
     val fileSizeBytes: Long,
+    val sha256Digest: String? = null,
     val releasePageUrl: String
 )
 
@@ -85,7 +87,8 @@ private data class GitHubReleaseDto(
 private data class GitHubAssetDto(
     val name: String = "",
     val size: Long = 0L,
-    @SerialName("browser_download_url") val browserDownloadUrl: String = ""
+    @SerialName("browser_download_url") val browserDownloadUrl: String = "",
+    val digest: String? = null
 )
 
 object AppUpdateMatcher {
@@ -116,6 +119,14 @@ object AppUpdateMatcher {
         if (pa.first != pb.first) return pa.first.compareTo(pb.first)
         if (pa.second != pb.second) return pa.second.compareTo(pb.second)
         return pa.third.compareTo(pb.third)
+    }
+
+    fun verifySha256Hex(actualHex: String, expectedDigest: String?): Boolean {
+        if (expectedDigest.isNullOrBlank()) return true
+        val cleaned = expectedDigest.trim().lowercase()
+        val expectedHex = if (cleaned.startsWith("sha256:")) cleaned.removePrefix("sha256:") else cleaned
+        if (!Regex("^[a-f0-9]{64}$").matches(expectedHex)) return false
+        return actualHex.trim().lowercase() == expectedHex
     }
 
     fun formatSemver(raw: String): String {
@@ -165,6 +176,7 @@ object AppUpdateMatcher {
             downloadUrl = chosenAsset.browserDownloadUrl,
             fileName = chosenAsset.name,
             fileSizeBytes = chosenAsset.size,
+            sha256Digest = chosenAsset.digest?.trim()?.takeIf { it.isNotBlank() },
             releasePageUrl = chosenRelease.htmlUrl
                 ?: "https://github.com/jonasmikea/Projetos_DEV_JM/releases/tag/${chosenRelease.tagName}"
         )
@@ -178,10 +190,6 @@ class AppUpdateManager @Inject constructor(
     companion object {
         private const val RELEASES_API_URL =
             "https://api.github.com/repos/jonasmikea/Projetos_DEV_JM/releases?per_page=25"
-        private const val SUPABASE_DOWNLOAD_EVENTS_URL =
-            "https://djwjcqxacljopphowbfk.supabase.co/rest/v1/download_events"
-        private const val SUPABASE_PUBLISHABLE_KEY =
-            "sb_publishable_mSvpSyjMSJF6qYm6iEWM1A_oNTC-exP"
     }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -275,7 +283,6 @@ class AppUpdateManager @Inject constructor(
         if (_state.value.status == AppUpdateStatus.DOWNLOADING) return
 
         downloadJob?.cancel()
-        scope.launch(Dispatchers.IO) { recordAutoUpdateDownload(info) }
         downloadJob = scope.launch {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val safeName = "ysp-update-${info.latestVersion}.apk"
@@ -306,12 +313,14 @@ class AppUpdateManager @Inject constructor(
                 var downloaded = 0L
                 var lastEmit = 0L
 
+                val sha256 = MessageDigest.getInstance("SHA-256")
                 conn.inputStream.use { input ->
                     FileOutputStream(partFile).use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (isActive) {
                             val read = input.read(buffer)
                             if (read == -1) break
+                            sha256.update(buffer, 0, read)
                             output.write(buffer, 0, read)
                             downloaded += read
 
@@ -336,6 +345,14 @@ class AppUpdateManager @Inject constructor(
                 conn.disconnect()
 
                 if (!isActive) throw CancellationException()
+
+                val actualHex = sha256.digest().joinToString("") { "%02x".format(it) }
+                if (!AppUpdateMatcher.verifySha256Hex(actualHex, info.sha256Digest)) {
+                    partFile.delete()
+                    throw IllegalStateException(
+                        "Verificação de integridade SHA-256 falhou. O APK foi descartado por segurança."
+                    )
+                }
 
                 if (targetFile.exists()) targetFile.delete()
                 if (!partFile.renameTo(targetFile)) {
@@ -413,30 +430,6 @@ class AppUpdateManager @Inject constructor(
             activityContext.startActivity(installIntent)
             InstallLaunchResult.LAUNCHED
         }.getOrElse { InstallLaunchResult.FAILED }
-    }
-
-    private fun recordAutoUpdateDownload(info: AndroidUpdateInfo) {
-        runCatching {
-            val payload = buildString {
-                append("{\"project_slug\":\"ysp-android\",")
-                append("\"platform\":\"Android (APK)\",")
-                append("\"app_version\":\"${info.latestVersion.replace("\"", "")}\",")
-                append("\"file_name\":\"${info.fileName.replace("\"", "")}\",")
-                append("\"source\":\"auto-updater-android\"}")
-            }
-            val conn = (URL(SUPABASE_DOWNLOAD_EVENTS_URL).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = 5_000
-                readTimeout = 5_000
-                setRequestProperty("apikey", SUPABASE_PUBLISHABLE_KEY)
-                setRequestProperty("Content-Type", "application/json")
-                setRequestProperty("Prefer", "return=minimal")
-            }
-            conn.outputStream.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
-            conn.responseCode
-            conn.disconnect()
-        }
     }
 
     private fun openFollowingRedirects(startUrl: String, maxRedirects: Int = 5): HttpURLConnection {

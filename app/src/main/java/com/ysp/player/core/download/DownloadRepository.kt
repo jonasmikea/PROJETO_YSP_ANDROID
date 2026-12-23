@@ -1,12 +1,7 @@
 package com.ysp.player.core.download
 
 import android.content.Context
-import androidx.work.Constraints
-import androidx.work.ExistingWorkPolicy
-import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.workDataOf
 import com.ysp.player.core.database.DownloadDao
 import com.ysp.player.core.database.DownloadEntity
 import com.ysp.player.core.database.MediaDao
@@ -35,7 +30,8 @@ class DownloadRepository @Inject constructor(
     private val mediaDao: MediaDao,
     private val playlistDao: PlaylistDao,
     private val preferencesRepository: PreferencesRepository,
-    private val youtubeDLEngine: YoutubeDLEngine
+    private val youtubeDLEngine: YoutubeDLEngine,
+    private val queueCoordinator: DownloadQueueCoordinator
 ) {
     private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
 
@@ -49,8 +45,20 @@ class DownloadRepository @Inject constructor(
         listOf(DownloadStatus.COMPLETED)
     )
 
+    suspend fun resumePendingQueueIfNeeded() {
+        // If no active jobs exist in memory (fresh process after kill/reboot), requeue orphaned RUNNING tasks
+        if (queueCoordinator.activeCount() == 0) {
+            downloadDao.resetStuckRunningToQueued()
+        }
+        val queued = downloadDao.getQueuedOrdered()
+        if (queued.isNotEmpty()) {
+            startOrWakeService()
+        }
+    }
+
     suspend fun enqueueDownload(info: ExtractedMediaInfo, option: FormatOption): String {
         val id = UUID.randomUUID().toString()
+        queueCoordinator.clearCanceled(id)
         val entity = DownloadEntity(
             id = id,
             sourceUrl = info.sourceUrl,
@@ -69,7 +77,7 @@ class DownloadRepository @Inject constructor(
             durationSec = info.durationSec
         )
         downloadDao.upsert(entity)
-        scheduleSingleWorker(id, wifiOnly = false)
+        startOrWakeService()
         return id
     }
 
@@ -87,7 +95,6 @@ class DownloadRepository @Inject constructor(
 
         val prefs = preferencesRepository.preferencesFlow.first()
         val wifiOnly = prefs.playlistWifiOnly
-        val maxConcurrent = prefs.playlistMaxConcurrent.coerceIn(1, 2)
 
         val targetPlaylistId: Long? = if (createLibraryPlaylist) {
             val existing = playlistDao.findByName(playlistInfo.title)
@@ -97,11 +104,12 @@ class DownloadRepository @Inject constructor(
         }
 
         val batchId = UUID.randomUUID().toString()
+        val baseTime = System.currentTimeMillis()
         val subfolderLabel = if (useSubfolder) playlistInfo.title else null
         val toEnqueue = mutableListOf<DownloadEntity>()
         var skippedDuplicates = 0
 
-        for (entry in selectedEntries) {
+        for ((offset, entry) in selectedEntries.withIndex()) {
             if (skipDuplicates) {
                 val existingMedia = mediaDao.findBySourceUrlAndType(entry.webpageUrl, option.mediaType)
                 if (existingMedia != null) {
@@ -119,8 +127,10 @@ class DownloadRepository @Inject constructor(
                 }
             }
 
+            val id = UUID.randomUUID().toString()
+            queueCoordinator.clearCanceled(id)
             toEnqueue += DownloadEntity(
-                id = UUID.randomUUID().toString(),
+                id = id,
                 sourceUrl = entry.webpageUrl,
                 title = entry.title,
                 uploader = entry.uploader,
@@ -138,20 +148,14 @@ class DownloadRepository @Inject constructor(
                 playlistBatchId = batchId,
                 playlistName = subfolderLabel ?: playlistInfo.title,
                 targetPlaylistId = targetPlaylistId,
-                playlistPosition = entry.index
+                playlistPosition = entry.index,
+                createdAt = baseTime + offset
             )
         }
 
         if (toEnqueue.isNotEmpty()) {
             downloadDao.upsertAll(toEnqueue)
-            toEnqueue.forEachIndexed { idx, entity ->
-                val lane = idx % maxConcurrent
-                schedulePlaylistWorker(
-                    downloadId = entity.id,
-                    laneIndex = lane,
-                    wifiOnly = wifiOnly
-                )
-            }
+            startOrWakeService()
         }
 
         return PlaylistEnqueueSummary(
@@ -163,8 +167,7 @@ class DownloadRepository @Inject constructor(
 
     suspend fun retryDownload(downloadId: String) {
         val existing = downloadDao.getById(downloadId) ?: return
-        val prefs = preferencesRepository.preferencesFlow.first()
-        val isPlaylist = existing.playlistBatchId != null
+        queueCoordinator.clearCanceled(downloadId)
         downloadDao.upsert(
             existing.copy(
                 status = DownloadStatus.QUEUED,
@@ -175,19 +178,15 @@ class DownloadRepository @Inject constructor(
                 updatedAt = System.currentTimeMillis()
             )
         )
-        if (isPlaylist) {
-            schedulePlaylistWorker(downloadId, laneIndex = 0, wifiOnly = prefs.playlistWifiOnly)
-        } else {
-            scheduleSingleWorker(downloadId, wifiOnly = false)
-        }
+        startOrWakeService()
     }
 
     suspend fun retryAllFailed(): Int {
         val failed = downloadDao.getByStatuses(listOf(DownloadStatus.FAILED, DownloadStatus.CANCELED))
         if (failed.isEmpty()) return 0
-        val prefs = preferencesRepository.preferencesFlow.first()
-        val lanes = prefs.playlistMaxConcurrent.coerceIn(1, 2)
+        val now = System.currentTimeMillis()
         failed.forEachIndexed { idx, item ->
+            queueCoordinator.clearCanceled(item.id)
             downloadDao.upsert(
                 item.copy(
                     status = DownloadStatus.QUEUED,
@@ -195,21 +194,17 @@ class DownloadRepository @Inject constructor(
                     etaSeconds = -1L,
                     statusLine = "Na fila...",
                     errorMessage = null,
-                    updatedAt = System.currentTimeMillis()
+                    updatedAt = now + idx
                 )
             )
-            if (item.playlistBatchId != null) {
-                schedulePlaylistWorker(item.id, laneIndex = idx % lanes, wifiOnly = prefs.playlistWifiOnly)
-            } else {
-                scheduleSingleWorker(item.id, wifiOnly = false)
-            }
         }
+        startOrWakeService()
         return failed.size
     }
 
     suspend fun cancelDownload(downloadId: String) {
-        workManager.cancelAllWorkByTag(downloadId)
-        workManager.cancelUniqueWork("${DownloadWorker.WORK_TAG_PREFIX}$downloadId")
+        queueCoordinator.cancelOne(downloadId)
+        cancelLegacyWork(downloadId)
         youtubeDLEngine.cancelProcess(downloadId)
         downloadDao.updateCompletion(
             id = downloadId,
@@ -224,12 +219,12 @@ class DownloadRepository @Inject constructor(
     suspend fun cancelAllActive(): Int {
         val active = downloadDao.getByStatuses(listOf(DownloadStatus.QUEUED, DownloadStatus.RUNNING))
         if (active.isEmpty()) return 0
+        queueCoordinator.cancelAll(active.map { it.id })
         for (lane in 0..1) {
-            workManager.cancelUniqueWork("$PLAYLIST_LANE_PREFIX$lane")
+            runCatching { workManager.cancelUniqueWork("$PLAYLIST_LANE_PREFIX$lane") }
         }
         active.forEach { item ->
-            workManager.cancelAllWorkByTag(item.id)
-            workManager.cancelUniqueWork("${DownloadWorker.WORK_TAG_PREFIX}${item.id}")
+            cancelLegacyWork(item.id)
             youtubeDLEngine.cancelProcess(item.id)
             downloadDao.updateCompletion(
                 id = item.id,
@@ -244,8 +239,8 @@ class DownloadRepository @Inject constructor(
     }
 
     suspend fun removeDownloadRecord(downloadId: String) {
-        workManager.cancelAllWorkByTag(downloadId)
-        workManager.cancelUniqueWork("${DownloadWorker.WORK_TAG_PREFIX}$downloadId")
+        queueCoordinator.cancelOne(downloadId)
+        cancelLegacyWork(downloadId)
         youtubeDLEngine.cancelProcess(downloadId)
         downloadDao.deleteById(downloadId)
     }
@@ -254,36 +249,17 @@ class DownloadRepository @Inject constructor(
         downloadDao.clearCompleted()
     }
 
-    private fun scheduleSingleWorker(downloadId: String, wifiOnly: Boolean) {
-        val request = buildWorkRequest(downloadId, wifiOnly)
-        workManager.enqueueUniqueWork(
-            "${DownloadWorker.WORK_TAG_PREFIX}$downloadId",
-            ExistingWorkPolicy.REPLACE,
-            request
-        )
+    private fun startOrWakeService() {
+        DownloadForegroundService.start(context)
+        queueCoordinator.notifyQueueUpdated()
     }
 
-    private fun schedulePlaylistWorker(downloadId: String, laneIndex: Int, wifiOnly: Boolean) {
-        val request = buildWorkRequest(downloadId, wifiOnly)
-        workManager.enqueueUniqueWork(
-            "$PLAYLIST_LANE_PREFIX$laneIndex",
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
-            request
-        )
+    private fun cancelLegacyWork(downloadId: String) {
+        runCatching {
+            workManager.cancelAllWorkByTag(downloadId)
+            workManager.cancelUniqueWork("${DownloadWorker.WORK_TAG_PREFIX}$downloadId")
+        }
     }
-
-    private fun buildWorkRequest(downloadId: String, wifiOnly: Boolean) =
-        OneTimeWorkRequestBuilder<DownloadWorker>()
-            .setConstraints(
-                Constraints.Builder()
-                    .setRequiredNetworkType(
-                        if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED
-                    )
-                    .build()
-            )
-            .setInputData(workDataOf(DownloadWorker.KEY_DOWNLOAD_ID to downloadId))
-            .addTag(downloadId)
-            .build()
 
     companion object {
         private const val PLAYLIST_LANE_PREFIX = "ysp_playlist_lane_"

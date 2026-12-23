@@ -19,10 +19,15 @@ import androidx.core.content.ContextCompat
 import com.ysp.player.core.datastore.PreferencesRepository
 import com.ysp.player.core.datastore.YspPreferences
 import com.ysp.player.core.designsystem.YspTheme
+import com.ysp.player.core.download.DownloadRepository
 import com.ysp.player.core.engine.UrlDetector
 import com.ysp.player.core.player.PlayerController
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
@@ -35,6 +40,11 @@ class MainActivity : ComponentActivity() {
     @Inject
     lateinit var preferencesRepository: PreferencesRepository
 
+    @Inject
+    lateinit var downloadRepository: DownloadRepository
+
+    private val activityScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     private val pendingSharedUrl = mutableStateOf<String?>(null)
 
     private val notificationPermissionLauncher = registerForActivityResult(
@@ -46,6 +56,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         requestNotificationPermissionIfNeeded()
         handleIncomingIntent(intent)
+        activityScope.launch { downloadRepository.resumePendingQueueIfNeeded() }
 
         setContent {
             val prefs by preferencesRepository.preferencesFlow.collectAsState(initial = YspPreferences())

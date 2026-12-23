@@ -1,6 +1,8 @@
 package com.ysp.player.core.update
 
+import com.ysp.player.core.engine.YoutubeDLEngine
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -86,5 +88,17 @@ class AppUpdateMatcherTest {
 
         assertNull(AppUpdateMatcher.selectAndroidRelease(payload, "1.1.0"))
         assertNull(AppUpdateMatcher.selectAndroidRelease(payload, "1.1.0-debug"))
+    }
+
+    @Test
+    fun verifiesSha256DigestAndRejectsNonHttpArgumentInjectionUrls() {
+        val validHash = "a".repeat(64)
+        assertTrue(AppUpdateMatcher.verifySha256Hex(validHash, "sha256:$validHash"))
+        assertFalse(AppUpdateMatcher.verifySha256Hex("b".repeat(64), "sha256:$validHash"))
+        assertTrue(AppUpdateMatcher.verifySha256Hex(validHash, null))
+
+        assertEquals("https://youtube.com/watch?v=abc", YoutubeDLEngine.assertHttpUrl("  https://youtube.com/watch?v=abc  "))
+        val rejected = runCatching { YoutubeDLEngine.assertHttpUrl("--exec calc") }.isFailure
+        assertTrue(rejected)
     }
 }

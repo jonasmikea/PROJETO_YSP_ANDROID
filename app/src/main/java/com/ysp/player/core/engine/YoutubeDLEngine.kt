@@ -176,9 +176,11 @@ class YoutubeDLEngine @Inject constructor(
 
     private suspend fun extractMediaInfoInternal(url: String): Result<ExtractedMediaInfo> = withContext(Dispatchers.IO) {
         runCatching {
-            val request = YoutubeDLRequest(url).apply {
+            val safeUrl = assertHttpUrl(url)
+            val request = YoutubeDLRequest(safeUrl).apply {
                 addOption("--no-playlist")
                 addOption("--no-warnings")
+                addOption("--")
             }
             val videoInfo = YoutubeDL.getInstance().getInfo(request)
             val rawFormats = videoInfo.formats.orEmpty().map { fmt ->
@@ -223,11 +225,14 @@ class YoutubeDLEngine @Inject constructor(
         withContext(Dispatchers.IO) {
             ensureInitialized().onFailure { return@withContext Result.failure(it) }
             runCatching {
-                val request = YoutubeDLRequest("ytsearch$limit:$query").apply {
+                val cleanQuery = query.replace(Regex("""[\r\n\u0000]"""), " ").trim()
+                if (cleanQuery.isBlank()) return@runCatching emptyList()
+                val request = YoutubeDLRequest("ytsearch$limit:$cleanQuery").apply {
                     addOption("--flat-playlist")
                     addOption("--dump-json")
                     addOption("--no-warnings")
                     addOption("--skip-download")
+                    addOption("--")
                 }
                 val response = YoutubeDL.getInstance().execute(request)
                 parseSearchJsonLines(response.out.orEmpty())
@@ -236,19 +241,21 @@ class YoutubeDLEngine @Inject constructor(
 
     suspend fun extractPlaylistInfo(url: String): Result<ExtractedPlaylistInfo> =
         withContext(Dispatchers.IO) {
-            if (SpotifyResolver.isSpotifyUrl(url)) {
-                return@withContext SpotifyResolver.fetchCollectionMetadata(url)
+            val safeUrl = runCatching { assertHttpUrl(url) }.getOrElse { return@withContext Result.failure(it) }
+            if (SpotifyResolver.isSpotifyUrl(safeUrl)) {
+                return@withContext SpotifyResolver.fetchCollectionMetadata(safeUrl)
                     .map { SpotifyResolver.toExtractedPlaylistInfo(it) }
             }
             ensureInitialized().onFailure { return@withContext Result.failure(it) }
             runCatching {
-                val canonicalUrl = UrlDetector.toCanonicalPlaylistUrl(url)
+                val canonicalUrl = assertHttpUrl(UrlDetector.toCanonicalPlaylistUrl(safeUrl))
                 val request = YoutubeDLRequest(canonicalUrl).apply {
                     addOption("--flat-playlist")
                     addOption("--dump-single-json")
                     addOption("--no-warnings")
                     addOption("--skip-download")
                     addOption("--ignore-errors")
+                    addOption("--")
                 }
                 val response = YoutubeDL.getInstance().execute(request)
                 parsePlaylistJson(canonicalUrl, response.out.orEmpty())
@@ -265,8 +272,9 @@ class YoutubeDLEngine @Inject constructor(
         useAria2c: Boolean,
         includeThumbnail: Boolean = embedMetadata
     ): YoutubeDLRequest {
+        val safeUrl = assertHttpUrl(sourceUrl)
         val outputTemplate = File(outputDir, "$safeBaseFilename.%(ext)s").absolutePath
-        return YoutubeDLRequest(sourceUrl).apply {
+        return YoutubeDLRequest(safeUrl).apply {
             addOption("--no-playlist")
             addOption("--no-warnings")
             addOption("--no-mtime")
@@ -299,6 +307,7 @@ class YoutubeDLEngine @Inject constructor(
                 addOption("--downloader", "libaria2c.so")
                 addOption("--external-downloader-args", "aria2c:'-x 8 -k 1M'")
             }
+            addOption("--")
         }
     }
 
@@ -432,6 +441,16 @@ class YoutubeDLEngine @Inject constructor(
 
     companion object {
         private const val TAG = "YoutubeDLEngine"
+
+        fun assertHttpUrl(rawUrl: String): String {
+            val trimmed = rawUrl.trim()
+            if (!Regex("^https?://", RegexOption.IGNORE_CASE).containsMatchIn(trimmed) ||
+                Regex("""[\r\n\u0000]""").containsMatchIn(trimmed)
+            ) {
+                throw IllegalArgumentException("URL inválida: apenas protocolos HTTP e HTTPS são permitidos.")
+            }
+            return trimmed
+        }
 
         fun extractCleanError(raw: String?): String {
             if (raw.isNullOrBlank()) return "Falha ao baixar mídia"

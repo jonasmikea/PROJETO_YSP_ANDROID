@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.rounded.Downloading
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -36,6 +38,7 @@ import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -46,12 +49,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import coil.compose.AsyncImage
 import com.ysp.player.core.database.DownloadEntity
 import com.ysp.player.core.designsystem.YspColors
+import com.ysp.player.core.download.BatteryOptimizationHelper
 import com.ysp.player.core.model.DownloadStatus
 import com.ysp.player.core.model.MediaType
 import com.ysp.player.core.util.FormatUtils
@@ -62,7 +70,22 @@ fun DownloadsScreen(
 ) {
     val active by viewModel.activeDownloads.collectAsState()
     val completed by viewModel.completedDownloads.collectAsState()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var selectedTab by remember { mutableIntStateOf(0) }
+    var ignoringBatteryOpt by remember {
+        mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ignoringBatteryOpt = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
@@ -151,6 +174,47 @@ fun DownloadsScreen(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                if (selectedTab == 0 && runningOrQueuedCount > 0 && !ignoringBatteryOpt) {
+                    item(key = "battery_opt_banner") {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = YspColors.Surface2,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.BatteryChargingFull,
+                                    contentDescription = null,
+                                    tint = YspColors.Amber,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Baixar com tela apagada",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = YspColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Libere o YSP da economia de bateria para playlists longas não pausarem em 2º plano.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = YspColors.TextSecondary
+                                    )
+                                }
+                                FilledTonalButton(
+                                    onClick = { BatteryOptimizationHelper.requestIgnoreBatteryOptimizations(context) }
+                                ) {
+                                    Text("Liberar")
+                                }
+                            }
+                        }
+                    }
+                }
                 if (selectedTab == 0 && active.size > 1) {
                     item(key = "batch_controls") {
                         Surface(

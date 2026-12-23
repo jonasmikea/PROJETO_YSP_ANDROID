@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.BatteryChargingFull
 import androidx.compose.material.icons.rounded.CleaningServices
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Refresh
@@ -34,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,7 +46,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.ysp.player.core.designsystem.YspColors
+import com.ysp.player.core.download.BatteryOptimizationHelper
 import com.ysp.player.core.update.AppUpdateStatus
 import com.ysp.player.core.update.InstallLaunchResult
 import com.ysp.player.core.util.FormatUtils
@@ -58,7 +64,21 @@ fun SettingsScreen(
     val engine by viewModel.engineState.collectAsState()
     val appUpdate by viewModel.appUpdateState.collectAsState()
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var installHint by remember { mutableStateOf<String?>(null) }
+    var ignoringBatteryOpt by remember {
+        mutableStateOf(BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context))
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ignoringBatteryOpt = BatteryOptimizationHelper.isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
@@ -322,6 +342,26 @@ fun SettingsScreen(
                             onClick = { viewModel.setPlaylistMaxConcurrent(2) },
                             label = { Text("2 · Paralelo") }
                         )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = if (ignoringBatteryOpt) {
+                            "Segundo plano liberado (sem restrição de bateria)"
+                        } else {
+                            "Restrição de bateria ativa: o Android pode pausar playlists longas com a tela bloqueada."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (ignoringBatteryOpt) YspColors.Emerald else YspColors.TextSecondary
+                    )
+                    if (!ignoringBatteryOpt) {
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = { BatteryOptimizationHelper.requestIgnoreBatteryOptimizations(context) }
+                        ) {
+                            Icon(Icons.Rounded.BatteryChargingFull, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Permitir downloads em 2º plano")
+                        }
                     }
                 }
             }

@@ -27,6 +27,12 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE status IN (:statuses)")
     suspend fun getByStatuses(statuses: List<DownloadStatus>): List<DownloadEntity>
 
+    @Query("SELECT * FROM downloads WHERE status = 'QUEUED' ORDER BY createdAt ASC, playlistPosition ASC")
+    suspend fun getQueuedOrdered(): List<DownloadEntity>
+
+    @Query("UPDATE downloads SET status = 'QUEUED', statusLine = 'Retomando na fila...' WHERE status = 'RUNNING'")
+    suspend fun resetStuckRunningToQueued()
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: DownloadEntity)
 
