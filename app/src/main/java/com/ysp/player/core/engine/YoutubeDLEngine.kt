@@ -180,7 +180,6 @@ class YoutubeDLEngine @Inject constructor(
             val request = YoutubeDLRequest(safeUrl).apply {
                 addOption("--no-playlist")
                 addOption("--no-warnings")
-                addOption("--")
             }
             val videoInfo = YoutubeDL.getInstance().getInfo(request)
             val rawFormats = videoInfo.formats.orEmpty().map { fmt ->
@@ -232,7 +231,6 @@ class YoutubeDLEngine @Inject constructor(
                     addOption("--dump-json")
                     addOption("--no-warnings")
                     addOption("--skip-download")
-                    addOption("--")
                 }
                 val response = YoutubeDL.getInstance().execute(request)
                 parseSearchJsonLines(response.out.orEmpty())
@@ -255,7 +253,6 @@ class YoutubeDLEngine @Inject constructor(
                     addOption("--no-warnings")
                     addOption("--skip-download")
                     addOption("--ignore-errors")
-                    addOption("--")
                 }
                 val response = YoutubeDL.getInstance().execute(request)
                 parsePlaylistJson(canonicalUrl, response.out.orEmpty())
@@ -307,7 +304,6 @@ class YoutubeDLEngine @Inject constructor(
                 addOption("--downloader", "libaria2c.so")
                 addOption("--external-downloader-args", "aria2c:'-x 8 -k 1M'")
             }
-            addOption("--")
         }
     }
 
